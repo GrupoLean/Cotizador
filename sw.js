@@ -1,8 +1,8 @@
 /* Cotizador · Grupo LEAN — modo sin conexión.
    Siempre pide la versión nueva a internet; solo si no hay conexión usa la última copia guardada. */
-const VERSION = "lean-cot-v2";
+const VERSION = "lean-cot-v3";
 const BASE = ["./", "index.html", "manifest.webmanifest", "marca-agua.png", "apple-touch-icon.png", "icon-192.png", "icon-512.png",
-  "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js",
+  "https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js",
   "https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js",
   "https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"];
 self.addEventListener("install", e => {

@@ -17,7 +17,7 @@
 <link rel="apple-touch-icon" sizes="180x180" href="apple-touch-icon.png?v=2">
 <link rel="manifest" href="manifest.webmanifest">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/jspdf@4.2.1/dist/jspdf.umd.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <style>
@@ -1358,9 +1358,11 @@ async function ghGet(repo, path){
   return {sha:j.sha, bytes: unb64(content||"")};
 }
 async function ghShaOf(repo, path){ const r = await gh(repo, `/contents/${path}?ref=${CFG.branch}`); if(r.status===404) return null; if(!r.ok) throw new Error("GitHub "+r.status); return (await r.json()).sha; }
+/* El repositorio es público: el título de cada guardado no lleva clientes, montos ni números (los datos van cifrados). */
+const msgPublico = (repo, path) => repo===CFG.repoVal ? "Actualizar portal" : /borrador/.test(path) ? "Actualizar borradores" : "Actualizar historial";
 async function ghPut(repo, path, bytes, sha, msg, otra){
   const r = await gh(repo, `/contents/${path}`, {method:"PUT", headers:{"Content-Type":"application/json"},
-    body: JSON.stringify({message:msg, content:b64(bytes), branch:CFG.branch, ...(sha?{sha}:{})})});
+    body: JSON.stringify({message:msgPublico(repo, path), content:b64(bytes), branch:CFG.branch, ...(sha?{sha}:{})})});
   if(!r.ok){ const t = await r.text();
     // archivos del portal (se reemplazan completos): si la versión cambió entre medio, se toma la actual y se reintenta una vez
     if(!otra && repo===CFG.repoVal && (r.status===409 || (r.status===422 && /sha/i.test(t)))) return ghPut(repo, path, bytes, await ghShaOf(repo, path), msg, true);
@@ -1715,7 +1717,7 @@ async function verPDF(bytes, o = {}){
     if(a==="emitir"){ cerrar(); return o.emitir(); }
     if(a==="compartir"){ cerrar(); return o.compartir(bytes); } });
   try{
-    await libsPDF(); const doc = await pdfjsLib.getDocument({data: bytes.slice()}).promise, vp = v.querySelector(".vp");
+    await libsPDF(); const doc = await pdfjsLib.getDocument({data: bytes.slice(), isEvalSupported:false}).promise, vp = v.querySelector(".vp");
     vp.innerHTML = ""; const W = Math.min(860, vp.clientWidth - 24), dpr = Math.min(2, window.devicePixelRatio || 1);
     for(let p = 1; p <= doc.numPages && vivo; p++){
       const pg = await doc.getPage(p), v0 = pg.getViewport({scale:1}), vw = pg.getViewport({scale: W / v0.width * dpr});
@@ -2216,7 +2218,6 @@ document.addEventListener("keydown", e => { if(e.key==="Escape") cerrarMenus(); 
 let SORT_DESC = true;
 $("h-sort").onclick = () => { SORT_DESC = !SORT_DESC; FSORT_DESC = SORT_DESC; $("h-sort").textContent = SORT_DESC ? "Orden: más reciente primero ↓" : "Orden: más antigua primero ↑"; HVIEW==="cot" ? pintarHist() : pintarFac(); };
 $("h-q").addEventListener("input", () => HVIEW==="cot" ? pintarHist() : pintarFac());
-function vencida(c){ return new Date(c.validoHasta+"T23:59:59-05:00") < new Date(); }
 const DIAS_AVISO = 3;   // cotización: «Por vencer» cuando le quedan 3 días o menos (calendario)
 const diasRestan = c => Math.round((new Date(c.validoHasta+"T12:00:00Z") - new Date(hoyISO()+"T12:00:00Z")) / 864e5);
 function estadoCot(c){   // Vigente (verde) · Por vencer (amarillo) · Vencida (rojo) · Anulada (gris)
@@ -2488,7 +2489,7 @@ const infNumero = (n, cli) => "INF-" + ((inicial(cli||"") || "").toUpperCase()) 
 const nombreInf = x => x.numero.replace(/-/g, "_") + ".pdf";
 async function leerInforme(bytes){   // lee Cliente, Elaborado por, Fecha de visita y Asunto de la primera página
   await libsPDF();
-  const doc = await pdfjsLib.getDocument({data: bytes.slice()}).promise, pg = await doc.getPage(1), vp = pg.getViewport({scale:1});
+  const doc = await pdfjsLib.getDocument({data: bytes.slice(), isEvalSupported:false}).promise, pg = await doc.getPage(1), vp = pg.getViewport({scale:1});
   const it = (await pg.getTextContent()).items.filter(t => t.str && t.str.trim()).map(t => ({s:t.str.normalize("NFC").trim(), x:t.transform[4], y:vp.height - t.transform[5]}));
   const RE = {cliente:/^cliente\b/i, elaborado:/^(elaborado por|empresa proponente|proponente)\b/i, fecha:/^fecha de (la )?visita/i, asunto:/^asunto\b/i};
   const lab = {}; for(const [k,re] of Object.entries(RE)){ const l = it.find(t => re.test(t.s)); if(l) lab[k] = l; }
@@ -2839,7 +2840,7 @@ async function agregarConQR(out, bytes, url){   // agrega las páginas de un PDF
   }catch(e){ console.warn("El reporte no se pudo copiar tal cual; se agrega como imagen:", e); pags = null; }
   if(pags){ pags.forEach((pg, i) => { out.addPage(pg); sellarQR(pg, url, esquinas[i] || "tr", window.PDFLib.rgb); }); return; }
   // plan B (PDF protegido, dañado o con un formato que no se puede copiar): cada página se dibuja como imagen nítida
-  await libsPDF(); const doc = await pdfjsLib.getDocument({data: bytes.slice()}).promise;
+  await libsPDF(); const doc = await pdfjsLib.getDocument({data: bytes.slice(), isEvalSupported:false}).promise;
   for(let p=1; p<=doc.numPages; p++){
     const pg = await doc.getPage(p), v0 = pg.getViewport({scale:1}), esc = Math.min(2.5, 1800 / Math.max(v0.width, v0.height)), v = pg.getViewport({scale:esc});
     const cv = document.createElement("canvas"); cv.width = Math.ceil(v.width); cv.height = Math.ceil(v.height); const ctx = cv.getContext("2d");
@@ -2867,7 +2868,7 @@ const ESQ_CACHE = new Map();   // esquinas libres por archivo (se calcula una so
 const claveBytes = b => b.length + ":" + [0, 1, 2, 3, 4, 5, 6, 7].map(i => b[Math.floor(i * (b.length - 1) / 7)]).join(".");
 function esquinasLibres(bytes){ const k = claveBytes(bytes); if(!ESQ_CACHE.has(k)) ESQ_CACHE.set(k, esquinasLibres_(bytes).catch(e => { ESQ_CACHE.delete(k); throw e; })); return ESQ_CACHE.get(k); }
 async function esquinasLibres_(bytes){   // para cada página: la primera esquina en blanco (arriba-der, arriba-izq, abajo-der, abajo-izq)
-  await libsPDF(); const doc = await pdfjsLib.getDocument({data: bytes.slice()}).promise, res = [];
+  await libsPDF(); const doc = await pdfjsLib.getDocument({data: bytes.slice(), isEvalSupported:false}).promise, res = [];
   for(let p=1; p<=doc.numPages; p++){
     const pg = await doc.getPage(p), v0 = pg.getViewport({scale:1}), esc = Math.min(1, 220 / v0.width), v = pg.getViewport({scale:esc});   // basta una imagen pequeña para ver si la esquina está en blanco
     const cv = document.createElement("canvas"); cv.width = Math.ceil(v.width); cv.height = Math.ceil(v.height); const ctx = cv.getContext("2d", {willReadFrequently:true});
@@ -4008,13 +4009,19 @@ function choqueCxc(kind, rec){   // evita cobrar dos veces lo mismo (cotización
     const ks = cotsDeDoc(rec), c = (HIST?.cotizaciones||[]).find(x => ks.includes(x.numero) && x.cxc && !x.anulado);
     return c ? `La cotización <b>${esc(c.numero)}</b> de este documento ya está en Cuentas por cobrar por ${money(c.total)}. Para no cobrar dos veces, registra este pago allí (Cuentas por cobrar → ${esc(c.numero)} → Registrar cobro).` : null;
   }
-  const ds = (FHIST?.docs||[]).filter(d => !d.anulado && enCxc(d) && cotsDeDoc(d).includes(rec.numero));
-  return ds.length ? `Esta cotización ya tiene ${ds.length} recibo(s)/factura(s) en Cuentas por cobrar (${ds.map(d => esc(d.numero)).join(", ")}). Para no cobrar dos veces, cóbrala a través de ${ds.length>1?"ellos":"él"}.` : null;
+  const todos = (FHIST?.docs||[]).filter(d => !d.anulado && cotsDeDoc(d).includes(rec.numero)), ds = todos.filter(enCxc);
+  if(ds.length) return `Esta cotización ya tiene ${ds.length} recibo(s)/factura(s) en Cuentas por cobrar (${ds.map(d => esc(d.numero)).join(", ")}). Para no cobrar dos veces, cóbrala a través de ${ds.length>1?"ellos":"él"}.`;
+  // ya se emitió su recibo/factura (aunque no esté en Cuentas por cobrar): el cobro va en ese documento, no en la cotización
+  return todos.length ? `Esta cotización ya tiene ${todos.length > 1 ? "los documentos " + todos.map(d => `<b>${esc(d.tipo)} ${esc(d.numero)}</b>`).join(", ") : (todos[0].tipo==="Factura" ? "la factura" : "el recibo") + ` <b>${esc(todos[0].numero)}</b>`}. Para no cobrar dos veces, envía ${todos.length > 1 ? "esos documentos" : "ese documento"} a Cuentas por cobrar en lugar de la cotización.` : null;
 }
 function pedirCxc(kind, rec, ctx="hist"){   // enviar un recibo/factura o una cotización a cuentas por cobrar
   const box = ctx==="cxc" ? $("cx-box") : $("h-imp"), choque = choqueCxc(kind, rec);
   const nom = kind==="cot" ? `la cotización ${rec.numero}` : `${rec.tipo==="Factura"?"la factura":"el recibo"} ${rec.numero}`;
-  if(choque){ box.innerHTML = `<div class="box warnb"><b>No se puede enviar ${esc(nom)}</b><br>${choque}<div class="actions" style="justify-content:flex-start;margin-top:8px"><button class="b-ghost" id="ex-no">Entendido</button></div></div>`; $("ex-no").onclick = () => box.innerHTML = ""; box.scrollIntoView({behavior:"smooth", block:"center"}); return; }
+  if(choque){
+    const otro = kind==="cot" ? (FHIST?.docs||[]).filter(d => !d.anulado && !enCxc(d) && cotsDeDoc(d).includes(rec.numero)) : [];
+    box.innerHTML = `<div class="box warnb"><b>No se puede enviar ${esc(nom)}</b><br>${choque}<div class="actions" style="justify-content:flex-start;margin-top:8px">${otro.length===1 ? `<button class="b-navy" id="ex-otro">Enviar ${otro[0].tipo==="Factura" ? "la factura" : "el recibo"} ${esc(otro[0].numero)}</button>` : ""}<button class="b-ghost" id="ex-no">Entendido</button></div></div>`;
+    $("ex-no").onclick = () => box.innerHTML = ""; if($("ex-otro")) $("ex-otro").onclick = () => pedirCxc("fac", otro[0], ctx);
+    box.scrollIntoView({behavior:"smooth", block:"center"}); return; }
   box.innerHTML = `<div class="box" style="background:var(--blue-bg)"><b>¿Enviar ${esc(nom)} a Cuentas por cobrar?</b> · ${esc(rec.cliente)} · <b>${money(rec.total)}</b><br>
     ${kind==="cot" ? `Úsalo cuando el cliente te debe esta cotización y no vas a emitir recibo por ahora.
       <div style="display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap"><label style="margin:0">Días para pagar</label><input type="number" inputmode="numeric" pattern="[0-9]*" id="ex-dias" min="0" value="4" style="max-width:90px"><span class="hint" id="ex-vence"></span></div>`
@@ -4359,7 +4366,7 @@ function pTabla(lines, iHead, fin){
 }
 async function leerPDF(bytes){
   await libsPDF();
-  const pdf = await pdfjsLib.getDocument({data: bytes.slice()}).promise, pages = [];
+  const pdf = await pdfjsLib.getDocument({data: bytes.slice(), isEvalSupported:false}).promise, pages = [];
   for(let i=1;i<=pdf.numPages;i++){ const pg = await pdf.getPage(i), alto = pg.getViewport({scale:1}).height;
     pages.push({lines: pLineas((await pg.getTextContent()).items, alto), qr: await pQR(pg).catch(() => null)}); }
   const all = pages.map(p => p.lines.map(l => l.text).join("\n")).join("\n");
@@ -4564,7 +4571,7 @@ CFG.histBorr = "historial/borradores.json";
 let BORR = null, BSHA = null; const BORR_ACT = {cot:null, fac:null};
 const BMOD = {cot:{sec:"sec-form", filas:["rows-mat","rows-mo","rows-matB","rows-moB"], st:"emit-status", nom:"cotización"}, fac:{sec:"sec-fac", filas:["fx-rows"], st:"fx-status", nom:"recibo / factura"}};
 async function ghDel(repo, path, msg){ const sha = await ghShaOf(repo, path); if(!sha) return;
-  const r = await gh(repo, `/contents/${path}`, {method:"DELETE", headers:{"Content-Type":"application/json"}, body: JSON.stringify({message:msg, sha, branch:CFG.branch})}); if(!r.ok && r.status!==404) throw new Error("GitHub " + r.status); }
+  const r = await gh(repo, `/contents/${path}`, {method:"DELETE", headers:{"Content-Type":"application/json"}, body: JSON.stringify({message:msgPublico(repo, path), sha, branch:CFG.branch})}); if(!r.ok && r.status!==404) throw new Error("GitHub " + r.status); }
 async function cargarBorr(){
   const f = await ghGet(CFG.repoCot, CFG.histBorr);
   if(f){ const env = JSON.parse(td.decode(f.bytes)); BORR = JSON.parse(td.decode(await descifrar(HKEY, unb64(env.iv), unb64(env.ct)))); BSHA = f.sha; } else { BORR = {v:1, items:[]}; BSHA = null; }
