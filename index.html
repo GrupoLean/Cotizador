@@ -1300,7 +1300,7 @@ const PDFFAC = (() => {
 
 </script>
 <script>
-const CFG = { owner:"GrupoLean", repoVal:"Validar", repoCot:"Cotizador", branch:"main",
+const CFG = { owner:"GrupoLean", repoVal:"Validar", repoCot:"Cotizador", repoDat:"Cotizador-datos", branch:"main",
               site:"https://grupolean.github.io/Validar/", hist:"historial/registro.json" };
 const ALF = "23456789ABCDEFGHJKMNPQRSTUVWXYZ";
 const $ = id => document.getElementById(id);
@@ -1378,15 +1378,16 @@ async function checkToken(){
   if(!TOKEN){ st.className="status warn"; st.textContent="Pega tu clave de GitHub para empezar."; return false; }
   st.className="status"; st.textContent="Comprobando…";
   try{
-    const [a, b] = await Promise.all([gh(CFG.repoVal,""), gh(CFG.repoCot,"")]);
+    const [a, b, d] = await Promise.all([gh(CFG.repoVal,""), gh(CFG.repoCot,""), gh(CFG.repoDat,"")]);
     if(a.status===401 || b.status===401){ st.className="status bad"; st.textContent="La clave no es válida o venció."; return false; }
     if(!b.ok){ st.className="status bad"; st.innerHTML="La clave no tiene acceso al repositorio <b>Cotizador</b>. Edita tu clave en GitHub y agrégale ese repositorio."; return false; }
     if(!a.ok){ st.className="status bad"; st.innerHTML="La clave no tiene acceso al repositorio <b>Validar</b>."; return false; }
-    const [ja, jb] = [await a.json(), await b.json()];
-    if(!(ja.permissions?.push && jb.permissions?.push)){ st.className="status bad"; st.textContent="La clave necesita permiso de escritura (Contents: Read and write) en Validar y Cotizador."; return false; }
+    if(!d.ok){ st.className="status bad"; st.innerHTML="La clave no tiene acceso al repositorio privado <b>"+CFG.repoDat+"</b> (donde se guardan tus datos). Edita tu clave en GitHub y agrégale ese repositorio con permiso «Contents: Read and write»."; return false; }
+    const [ja, jb, jd] = [await a.json(), await b.json(), await d.json()];
+    if(!(ja.permissions?.push && jb.permissions?.push && jd.permissions?.push)){ st.className="status bad"; st.textContent="La clave necesita permiso de escritura (Contents: Read and write) en Validar y Cotizador."; return false; }
     // prueba real de escritura (crea un dato interno invisible, no aparece en el repositorio)
     const sinPermiso = [];
-    for(const repo of [CFG.repoVal, CFG.repoCot]){
+    for(const repo of [CFG.repoVal, CFG.repoCot, CFG.repoDat]){
       const p = await gh(repo, "/git/blobs", {method:"POST", headers:{"Content-Type":"application/json"}, body: JSON.stringify({content:"prueba", encoding:"utf-8"})});
       if(p.status===403 || p.status===404) sinPermiso.push(repo);
     }
@@ -1398,10 +1399,36 @@ async function checkToken(){
 $("btn-token").onclick = async () => { const v = $("token").value.trim(); if(v && !v.startsWith("•")){ TOKEN=v; store.set("lean_token",v); } if(await checkToken()) prepPass(); };
 
 let HFILE = undefined;   // undefined = no leído, null = no existe
+/* Tus datos (historial, facturación y borradores, cifrados) viven en el repositorio PRIVADO Cotizador-datos.
+   La primera vez se copian solos desde el repositorio público Cotizador, se verifica la copia y se deja una marca.
+   La copia vieja no se borra aquí. Si algo se guarda después en la ubicación vieja (una versión anterior abierta
+   en otro equipo), se avisa para no perderlo. */
+const mismos = (a, b) => a.length===b.length && a.every((x, i) => x===b[i]);
+async function mudarDatos(st){
+  const rutas = [CFG.hist, CFG.histFac, CFG.histBorr], marca = "historial/mudanza.json", m = await ghGet(CFG.repoDat, marca);
+  if(m){
+    const reg = JSON.parse(td.decode(m.bytes)), tarde = [];
+    for(const p of rutas){ const sha = await ghShaOf(CFG.repoCot, p).catch(() => null); if(sha && reg.sha?.[p] && sha !== reg.sha[p]) tarde.push(p); }
+    if(tarde.length && !$("aviso-mudanza")) setTimeout(() => { const av = $("avisos"); if(av) av.insertAdjacentHTML("beforebegin", `<div class="box warnb" id="aviso-mudanza" style="margin-bottom:12px"><b>⚠ Hay cambios guardados en la ubicación antigua</b><br>Después de pasar tus datos al repositorio privado, un equipo con la versión anterior del Cotizador guardó algo en la ubicación vieja (${tarde.map(esc).join(", ")}). No borres nada todavía: cierra el Cotizador en tus otros equipos y vuelve a abrirlo, y pide ayuda para recuperar ese cambio.</div>`); }, 0);
+    return;
+  }
+  const reg = {fecha: new Date().toISOString(), sha:{}};
+  for(const p of rutas){
+    const viejo = await ghGet(CFG.repoCot, p); if(!viejo) continue;
+    st.textContent = "Pasando tus datos al repositorio privado…";
+    if(!(await ghGet(CFG.repoDat, p))){
+      await ghPut(CFG.repoDat, p, viejo.bytes, null, "");
+      const chk = await ghGet(CFG.repoDat, p);
+      if(!chk || !mismos(chk.bytes, viejo.bytes)) throw new Error("No se pudo verificar la copia de tus datos en el repositorio privado. No se cambió nada: vuelve a intentar.");
+    }
+    reg.sha[p] = viejo.sha;
+  }
+  await ghPut(CFG.repoDat, marca, te.encode(JSON.stringify(reg)), null, "");
+}
 async function prepPass(){
   $("acc-pass").classList.remove("hidden");
   const st = $("pass-status"); st.className="status"; st.textContent="Buscando tu historial…";
-  try{ HFILE = await ghGet(CFG.repoCot, CFG.hist); }catch(e){ st.className="status bad"; st.textContent=e.message; return; }
+  try{ await mudarDatos(st); HFILE = await ghGet(CFG.repoDat, CFG.hist); }catch(e){ st.className="status bad"; st.textContent=e.message; return; }
   st.textContent = "";
   $("pass-new").classList.toggle("hidden", !!HFILE); $("pass-old").classList.toggle("hidden", !HFILE);
   $("btn-pass").textContent = HFILE ? "Entrar" : "Crear y entrar";
@@ -1450,10 +1477,10 @@ async function abrirHist(){
 async function guardarHist(msg){
   const enc = await cifrar(HKEY, te.encode(JSON.stringify(HIST)));
   const body = te.encode(JSON.stringify({v:1, iv:b64(enc.iv), ct:b64(enc.ct)}));
-  HSHA = await ghPut(CFG.repoCot, CFG.hist, body, HSHA, msg);
+  HSHA = await ghPut(CFG.repoDat, CFG.hist, body, HSHA, msg);
 }
 async function recargarHist(){   // trae la versión más reciente antes de modificar
-  const f = await ghGet(CFG.repoCot, CFG.hist);
+  const f = await ghGet(CFG.repoDat, CFG.hist);
   if(f){ const env = JSON.parse(td.decode(f.bytes)); HIST = JSON.parse(td.decode(await descifrar(HKEY, unb64(env.iv), unb64(env.ct)))); HSHA = f.sha; }
 }
 async function entrar(){
@@ -2018,12 +2045,12 @@ $("aj-hoja").onclick = () => {
   <h2>1. Tu contraseña maestra (escríbela a mano)</h2><div class="lin"></div><div class="k">No la guardes en el celular ni la envíes por mensaje.</div>
   <h2>2. Dónde está todo</h2><table>
   <tr><td>Cotizador (app)</td><td>${cot}</td></tr><tr><td>Portal de validación</td><td>${CFG.site}</td></tr>
-  <tr><td>Cuenta de GitHub</td><td>${CFG.owner}</td></tr><tr><td>Repositorios</td><td>${CFG.owner}/${CFG.repoCot} (app e historial cifrado) · ${CFG.owner}/${CFG.repoVal} (portal y documentos)</td></tr>
+  <tr><td>Cuenta de GitHub</td><td>${CFG.owner}</td></tr><tr><td>Repositorios</td><td>${CFG.owner}/${CFG.repoCot} (app) · ${CFG.owner}/${CFG.repoDat} (privado: historial cifrado) · ${CFG.owner}/${CFG.repoVal} (portal y documentos)</td></tr>
   <tr><td>Clave de GitHub vence</td><td>${a.tokenVence==="nunca" ? "No vence" : a.tokenVence ? PDFFAC.dmy(a.tokenVence) : "(anótala en Ajustes)"}</td></tr>
   <tr><td>Último respaldo</td><td>${a.ultimoRespaldo ? PDFFAC.dmy(a.ultimoRespaldo.slice(0,10)) : "(aún no)"}</td></tr></table>
   <h2>3. Si cambias de celular o computadora</h2><ol><li>Abre el Cotizador (dirección de arriba).</li><li>Pega tu clave de GitHub (o crea una nueva: paso 4).</li><li>Escribe tu contraseña maestra. Todo aparece igual.</li></ol>
   <h2>4. Si tu clave de GitHub venció o la perdiste</h2><ol><li>github.com → tu foto → Settings → Developer settings → Personal access tokens → Fine-grained tokens.</li>
-  <li>«Generate new token» (o «Regenerate» en la actual). Repositorios: <b>${CFG.repoCot}</b> y <b>${CFG.repoVal}</b>. Permiso <b>Contents: Read and write</b>.</li>
+  <li>«Generate new token» (o «Regenerate» en la actual). Repositorios: <b>${CFG.repoCot}</b>, <b>${CFG.repoDat}</b> y <b>${CFG.repoVal}</b>. Permiso <b>Contents: Read and write</b>.</li>
   <li>Copia la clave, ábrela en el Cotizador → Ajustes → «Cambiar clave» y pégala. Anota la nueva fecha de vencimiento.</li></ol>
   <h2>5. Respaldo</h2><p>En Ajustes → «Respaldo completo» descarga una copia en Excel (y una copia exacta .json). Hazlo una vez al mes y guárdala en tu computadora o en la nube.</p>
   </body></html>`);
@@ -2338,13 +2365,13 @@ function colsDe(items, base){   // las columnas configuradas + las que ya traiga
 let FCOLS = null, FCONS = null;   // columnas del formulario abierto · recibos/facturas que se consolidan
 const fcols = () => FCOLS || colsFac();
 async function cargarFac(){
-  const f = await ghGet(CFG.repoCot, CFG.histFac);
+  const f = await ghGet(CFG.repoDat, CFG.histFac);
   if(f){ const env = JSON.parse(td.decode(f.bytes)); FHIST = JSON.parse(td.decode(await descifrar(HKEY, unb64(env.iv), unb64(env.ct)))); FSHA = f.sha; }
   else { FHIST = {v:1, creado:new Date().toISOString(), docs:[]}; FSHA = null; }
 }
 async function guardarFac(msg){
   const enc = await cifrar(HKEY, te.encode(JSON.stringify(FHIST)));
-  FSHA = await ghPut(CFG.repoCot, CFG.histFac, te.encode(JSON.stringify({v:1, iv:b64(enc.iv), ct:b64(enc.ct)})), FSHA, msg);
+  FSHA = await ghPut(CFG.repoDat, CFG.histFac, te.encode(JSON.stringify({v:1, iv:b64(enc.iv), ct:b64(enc.ct)})), FSHA, msg);
 }
 const fTipo = () => document.querySelector('input[name="fx-tipo"]:checked').value;
 function fSiguiente(){
@@ -4573,12 +4600,12 @@ const BMOD = {cot:{sec:"sec-form", filas:["rows-mat","rows-mo","rows-matB","rows
 async function ghDel(repo, path, msg){ const sha = await ghShaOf(repo, path); if(!sha) return;
   const r = await gh(repo, `/contents/${path}`, {method:"DELETE", headers:{"Content-Type":"application/json"}, body: JSON.stringify({message:msgPublico(repo, path), sha, branch:CFG.branch})}); if(!r.ok && r.status!==404) throw new Error("GitHub " + r.status); }
 async function cargarBorr(){
-  const f = await ghGet(CFG.repoCot, CFG.histBorr);
+  const f = await ghGet(CFG.repoDat, CFG.histBorr);
   if(f){ const env = JSON.parse(td.decode(f.bytes)); BORR = JSON.parse(td.decode(await descifrar(HKEY, unb64(env.iv), unb64(env.ct)))); BSHA = f.sha; } else { BORR = {v:1, items:[]}; BSHA = null; }
 }
 async function guardarBorr(cambio, msg){
   for(let i=0;i<3;i++){ try{ await cargarBorr(); cambio(BORR); const enc = await cifrar(HKEY, te.encode(JSON.stringify(BORR)));
-      BSHA = await ghPut(CFG.repoCot, CFG.histBorr, te.encode(JSON.stringify({v:1, iv:b64(enc.iv), ct:b64(enc.ct)})), BSHA, msg); return; }
+      BSHA = await ghPut(CFG.repoDat, CFG.histBorr, te.encode(JSON.stringify({v:1, iv:b64(enc.iv), ct:b64(enc.ct)})), BSHA, msg); return; }
     catch(e){ if(e.status!==409 || i===2) throw e; } }
 }
 const filasDe = mod => BMOD[mod].filas.flatMap(id => [...$(id).children]);
@@ -4612,7 +4639,7 @@ async function guardarBorrador(mod){
     const nuevos = blobsNuevos(mod);
     for(let i=0;i<nuevos.length;i++){ const f = nuevos[i]; if(f.enBorr===id) continue; st.textContent = `Guardando borrador · archivo ${i+1} de ${nuevos.length}…`;
       const e = await cifrar(HKEY, new Uint8Array(await f.blob.arrayBuffer())); const bin = new Uint8Array(12+e.ct.length); bin.set(e.iv,0); bin.set(e.ct,12);
-      await ghPut(CFG.repoCot, `historial/borradores/${id}/${f.id}.bin`, bin, await ghShaOf(CFG.repoCot, `historial/borradores/${id}/${f.id}.bin`), `Borrador · archivo`); f.enBorr = id; }
+      await ghPut(CFG.repoDat, `historial/borradores/${id}/${f.id}.bin`, bin, await ghShaOf(CFG.repoDat, `historial/borradores/${id}/${f.id}.bin`), `Borrador · archivo`); f.enBorr = id; }
     const reg = {id, mod, ...resumenB(mod), actualizado:new Date().toISOString(), estado:capturar(mod), archivos:nuevos.map(f => ({id:f.id, tipo:f.blob.type || f.tipo || ""}))};
     await guardarBorr(B => { const j = B.items.findIndex(x => x.id===id); if(j>=0){ reg.creado = B.items[j].creado; B.items[j] = reg; } else { reg.creado = reg.actualizado; B.items.push(reg); } }, `Borrador de ${BMOD[mod].nom}${reg.cliente ? " · " + reg.cliente : ""}`);
     respaldoBorrar(mod); BORR_ACT[mod] = null;
@@ -4655,7 +4682,7 @@ async function abrirBorrador(id){
     st.className = "status"; st.textContent = "Abriendo borrador…";
     try{
       const archivos = {};
-      for(const a of x.archivos||[]){ const f = await ghGet(CFG.repoCot, `historial/borradores/${x.id}/${a.id}.bin`); if(!f) continue;
+      for(const a of x.archivos||[]){ const f = await ghGet(CFG.repoDat, `historial/borradores/${x.id}/${a.id}.bin`); if(!f) continue;
         archivos[a.id] = new Blob([await descifrar(HKEY, f.bytes.slice(0,12), f.bytes.slice(12))], {type:a.tipo||""}); }
       await aplicarEstado(mod, x.estado, archivos);
       filasDe(mod).concat(mod==="cot" && REPDIV ? [REPDIV] : []).forEach(r => [...(r._fotos||[]), ...(r._docs||[])].forEach(f => { if(archivos[f.id]) f.enBorr = x.id; }));
@@ -4673,7 +4700,7 @@ async function abrirBorrador(id){
 async function borrarBorrador(id, silencioso){
   const x = (BORR?.items||[]).find(y => y.id===id); if(!x) return;
   await guardarBorr(B => { B.items = B.items.filter(y => y.id!==id); }, `Borrador eliminado${x.cliente ? " · " + x.cliente : ""}`);
-  for(const a of x.archivos||[]){ try{ await ghDel(CFG.repoCot, `historial/borradores/${x.id}/${a.id}.bin`, "Borrador · quitar archivo"); }catch(e){ console.warn(e); } }
+  for(const a of x.archivos||[]){ try{ await ghDel(CFG.repoDat, `historial/borradores/${x.id}/${a.id}.bin`, "Borrador · quitar archivo"); }catch(e){ console.warn(e); } }
   if(BORR_ACT[x.mod]===id) BORR_ACT[x.mod] = null; pintarBorr();
 }
 async function borrEmitido(mod){   // al emitir: el borrador que estaba abierto ya no hace falta
